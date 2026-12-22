@@ -18,6 +18,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       PACKAGE: app.shelfwin.field
+      # The key every ShelfWin build is signed with. Android refuses an update signed with another one.
+      EXPECTED_SIGNER: f0af801baf26a47ed641f65a6fb35744659378778f159e40de3e8be480ff28ff
     steps:
       - name: Download the build, check it and publish it
         run: |
@@ -36,9 +38,7 @@ jobs:
           grep -q "^package: name='$PACKAGE' versionCode='$code' versionName='$version'" badging.txt
           "$tools/apksigner" verify --print-certs ShelfWin.apk | tee certs.txt
           signer=$(sed -n 's/^.*certificate SHA-256 digest: //p' certs.txt | head -1)
-          test -n "$signer"
-          # Android refuses an update signed with another key, so a build must carry the first build's key.
-          if [ -n "${EXPECTED_SIGNER:-}" ]; then test "$signer" = "$EXPECTED_SIGNER"; fi
+          test "$signer" = "$EXPECTED_SIGNER"
 
           sum=$(sha256sum ShelfWin.apk | cut -d' ' -f1)
           printf 'ShelfWin %s, build %s, from commit %s.\n\nInstall it from https://shelfwin.app/android.\n\nSHA-256: `%s`\n' "$version" "$code" "$commit" "$sum" > notes.md
