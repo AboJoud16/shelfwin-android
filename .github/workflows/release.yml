@@ -1,0 +1,45 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [release.json]
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PACKAGE: app.shelfwin.field
+    steps:
+      - name: Download the build, check it and publish it
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/contents/release.json?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw" > release.json
+          code=$(jq -er '.versionCode | select(type == "number")' release.json)
+          version=$(jq -er '.version' release.json)
+          commit=$(jq -er '.commit' release.json)
+          apk=$(jq -er '.apk | select(startswith("https://expo.dev/artifacts/eas/"))' release.json)
+
+          curl -fsSL --retry 3 -o ShelfWin.apk "$apk"
+
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/aapt2" dump badging ShelfWin.apk > badging.txt
+          head -1 badging.txt
+          grep -q "^package: name='$PACKAGE' versionCode='$code' versionName='$version'" badging.txt
+          "$tools/apksigner" verify --print-certs ShelfWin.apk | tee certs.txt
+          signer=$(sed -n 's/^.*certificate SHA-256 digest: //p' certs.txt | head -1)
+          test -n "$signer"
+          # Android refuses an update signed with another key, so a build must carry the first build's key.
+          if [ -n "${EXPECTED_SIGNER:-}" ]; then test "$signer" = "$EXPECTED_SIGNER"; fi
+
+          sum=$(sha256sum ShelfWin.apk | cut -d' ' -f1)
+          printf 'ShelfWin %s, build %s, from commit %s.\n\nInstall it from https://shelfwin.app/android.\n\nSHA-256: `%s`\n' "$version" "$code" "$commit" "$sum" > notes.md
+          gh release create "build-$code" ShelfWin.apk --target "$GITHUB_SHA" --title "ShelfWin build $code" --notes-file notes.md --latest
